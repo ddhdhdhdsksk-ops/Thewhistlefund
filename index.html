@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Dog Whistle — 30 Minute Tone</title>
+  <style>
+    :root{
+      --bg:#0f1724;
+      --card:#0b1220;
+      --accent:#60a5fa;
+      --muted:#94a3b8;
+      --glass: rgba(255,255,255,0.03);
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;
+      background:linear-gradient(180deg,var(--bg),#071029 120%);
+      color:#e6eef8;
+      min-height:100vh;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      padding:24px;
+    }
+    .card{
+      width:100%;
+      max-width:720px;
+      background:linear-gradient(180deg,var(--card),#071226);
+      padding:20px;
+      border-radius:12px;
+      box-shadow:0 10px 30px rgba(2,6,23,0.6);
+      border:1px solid rgba(255,255,255,0.03);
+    }
+    h1{margin:0 0 6px;font-size:20px}
+    p.lead{margin:0 0 16px;color:var(--muted);font-size:14px}
+    .controls{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+    .row{display:flex;gap:10px;align-items:center}
+    input[type=range]{width:100%}
+    .big{
+      display:flex;
+      gap:10px;
+      margin-top:14px;
+    }
+    button{
+      padding:10px 14px;
+      border-radius:10px;
+      border:0;
+      background:var(--accent);
+      color:#04213a;
+      font-weight:600;
+      cursor:pointer;
+      box-shadow:0 6px 18px rgba(32,124,229,0.12);
+    }
+    button.ghost{
+      background:transparent;
+      color:var(--muted);
+      border:1px solid rgba(255,255,255,0.04);
+      box-shadow:none;
+    }
+    .danger{background:#f97373;color:#2b0b0b}
+    .status{
+      margin-top:12px;
+      padding:12px;
+      border-radius:8px;
+      background:var(--glass);
+      color:var(--muted);
+      font-size:13px;
+    }
+    .timer{
+      font-weight:700;
+      color:#fff;
+      font-family:monospace;
+      font-size:16px;
+    }
+    footer{margin-top:14px;color:var(--muted);font-size:12px}
+    @media (max-width:560px){
+      .controls{grid-template-columns:1fr; }
+      .big{flex-direction:column;}
+    }
+  </style>
+</head>
+<body>
+  <div class="card" role="main" aria-labelledby="title">
+    <h1 id="title">Dog Whistle — 30 Minute Tone</h1>
+    <p class="lead">Generates a continuous high-frequency tone for 30 minutes. Press <strong>Start</strong> to begin. Use low volume & avoid pets/people nearby.</p>
+
+    <div class="controls">
+      <div>
+        <label for="freq">Frequency: <span id="freqLabel">22000</span> Hz</label>
+        <div class="row">
+          <input id="freq" type="range" min="8000" max="22000" step="100" value="22000" />
+        </div>
+        <small style="color:var(--muted)">Note: many speakers cannot reproduce frequencies >20kHz. Choose lower values for audible test.</small>
+      </div>
+
+      <div>
+        <label for="gain">Volume: <span id="gainLabel">0.05</span></label>
+        <div class="row">
+          <input id="gain" type="range" min="0" max="1" step="0.01" value="0.05" />
+        </div>
+        <small style="color:var(--muted)">Keep volume low while testing.</small>
+      </div>
+    </div>
+
+    <div class="big">
+      <button id="startBtn">Start — 30:00</button>
+      <button id="stopBtn" class="ghost">Stop</button>
+      <button id="testBtn" class="ghost">Play Short Test</button>
+      <button id="downloadSine" class="ghost">Download 30-min WAV</button>
+    </div>
+
+    <div class="status" aria-live="polite">
+      <div>State: <span id="state">stopped</span></div>
+      <div style="margin-top:8px">Time left: <span class="timer" id="timeLeft">00:00:00</span></div>
+    </div>
+
+    <footer>
+      <strong>Warning:</strong> Do not use around pets, infants, or people. If you experience discomfort, stop immediately. Some browsers require you to interact (click) before audio will play.
+    </footer>
+  </div>
+
+  <script>
+    const STOP_AFTER_MS = 30 * 60 * 1000;
+
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const testBtn = document.getElementById('testBtn');
+    const downloadBtn = document.getElementById('downloadSine');
+    const freqInput = document.getElementById('freq');
+    const freqLabel = document.getElementById('freqLabel');
+    const gainInput = document.getElementById('gain');
+    const gainLabel = document.getElementById('gainLabel');
+    const stateSpan = document.getElementById('state');
+    const timeLeft = document.getElementById('timeLeft');
+
+    let audioCtx = null;
+    let osc = null;
+    let gainNode = null;
+    let stopTimer = null;
+    let endTime = null;
+    let countdownInterval = null;
+
+    function formatMs(ms){
+      if(ms < 0) ms = 0;
+      const s = Math.floor(ms/1000)%60;
+      const m = Math.floor(ms/60000)%60;
+      const h = Math.floor(ms/3600000);
+      return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    }
+
+    function updateUIState(state){
+      stateSpan.textContent = state;
+      if(state === 'playing'){
+        startBtn.disabled = true;
+        startBtn.textContent = 'Playing...';
+      } else {
+        startBtn.disabled = false;
+        startBtn.textContent = 'Start — 30:00';
+      }
+    }
+
+    freqInput.addEventListener('input', () => {
+      freqLabel.textContent = freqInput.value;
+      if(osc) osc.frequency.value = Number(freqInput.value);
+    });
+    gainInput.addEventListener('input', () => {
+      gainLabel.textContent = Number(gainInput.value).toFixed(2);
+      if(gainNode) gainNode.gain.value = Number(gainInput.value);
+    });
+
+    function createAudioChain(){
+      if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      osc = audioCtx.createOscillator();
+      gainNode = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = Number(freqInput.value);
+      gainNode.gain.value = Number(gainInput.value);
+      osc.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+    }
+
+    function startTone(durationMs = STOP_AFTER_MS){
+      if(!audioCtx) createAudioChain();
+      if(audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume();
+      createAudioChain();
+      osc.start();
+      updateUIState('playing');
+      endTime = Date.now() + durationMs;
+      stopTimer = setTimeout(stopTone, durationMs + 50);
+      if(countdownInterval) clearInterval(countdownInterval);
+      countdownInterval = setInterval(() => {
+        const msLeft = endTime - Date.now();
+        timeLeft.textContent = formatMs(msLeft);
+        if(msLeft <= 0){
+          clearInterval(countdownInterval);
+        }
+      }, 250);
+    }
+
+    function stopTone(){
+      try{
+        if(stopTimer){ clearTimeout(stopTimer); stopTimer = null; }
+        if(countdownInterval){ clearInterval(countdownInterval); countdownInterval = null; }
+        if(osc){
+          try{ osc.stop(); } catch(e){}
+          try{ osc.disconnect(); } catch(e){}
+          osc = null;
+        }
+        if(gainNode){
+          try{ gainNode.disconnect(); } catch(e){}
+          gainNode = null;
+        }
+      } finally {
+        updateUIState('stopped');
+        timeLeft.textContent = formatMs(0);
+      }
+    }
+
+    startBtn.addEventListener('click', () => {
+      startTone(STOP_AFTER_MS);
+    });
+
+    stopBtn.addEventListener('click', () => {
+      stopTone();
+    });
+
+    testBtn.addEventListener('click', () => {
+      if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const tOsc = audioCtx.createOscillator();
+      const tGain = audioCtx.createGain();
+      tOsc.type = 'sine';
+      tOsc.frequency.value = Number(freqInput.value);
+      tGain.gain.value = Number(gainInput.value);
+      tOsc.connect(tGain);
+      tGain.connect(audioCtx.destination);
+      tOsc.start();
+      setTimeout(() => {
+        try{ tOsc.stop(); } catch(e){}
+        try{ tOsc.disconnect(); } catch(e){}
+        try{ tGain.disconnect(); } catch(e){}
+      }, 3000);
+    });
+
+    freqLabel.textContent = freqInput.value;
+    gainLabel.textContent = Number(gainInput.value).toFixed(2);
+    timeLeft.textContent = formatMs(0);
+    updateUIState('stopped');
+  </script>
+</body>
+</html>
